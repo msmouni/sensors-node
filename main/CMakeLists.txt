@@ -10,6 +10,7 @@ idf_component_register(
         "wifi/wifi.c"
         "sensors/data.c"
         "client/mqtt/mqtt.c"
+        "oled/ssd1306.c"
     INCLUDE_DIRS
         "."
         "sensors"
@@ -19,5 +20,6 @@ idf_component_register(
         "client"
         "wifi"
         "client/mqtt"
+        "oled"
     EMBED_TXTFILES "ca.crt"
 )

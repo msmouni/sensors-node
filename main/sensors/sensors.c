@@ -17,6 +17,16 @@ static esp_i2c_t bmp_i2c;
 
 static sensor_data_t g_sensor_data;
 
+//////////////////////////////// TMP: MOve
+#include "ssd1306.h"
+
+#include "esp_netif.h"
+#include "esp_wifi.h"
+
+ssd1306_t oled;
+
+////////////////////////////
+
 int sensor_htu_init(i2c_master_bus_handle_t bus)
 {
     i2c_device_config_t htu_cfg = {
@@ -64,6 +74,11 @@ void sensors_init(i2c_master_bus_handle_t bus)
     // BMP280
     if (sensor_bmp_init(bus))
         ESP_LOGE(TAG, "Failed to initialize BMP280 sensor");
+
+    // TODO: MOVE
+    ssd1306_create(&oled, bus);
+
+    ssd1306_init(&oled);
 }
 
 static void sensor_app_update(void)
@@ -80,6 +95,32 @@ static void sensor_app_update(void)
 
     ESP_LOGD(TAG, "BMP280: T=%.2fC P=%.2fhPa\n", g_sensor_data.bmp_temperature,
              g_sensor_data.bmp_pressure);
+
+    /////////////////////// TODO: Move
+    char line0[22];
+    char line2[22];
+    char line3[22];
+
+    esp_netif_ip_info_t ip;
+    esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip);
+
+    char ip_string[16];
+
+    snprintf(ip_string, sizeof(ip_string), IPSTR, IP2STR(&ip.ip));
+
+    snprintf(line0, sizeof(line0), "IP:%s",
+             ip_string // e.g. "192.168.1.42"
+    );
+
+    snprintf(line2, sizeof(line2), "H:%.1f%% T:%.1fC", g_sensor_data.htu_humidity.value,
+             g_sensor_data.htu_temperature.value);
+
+    snprintf(line3, sizeof(line3), "P:%.0fhPa T:%.1f", g_sensor_data.bmp_pressure,
+             g_sensor_data.bmp_temperature);
+
+    ssd1306_draw_line(&oled, 0, line0);
+    ssd1306_draw_line(&oled, 2, line2);
+    ssd1306_draw_line(&oled, 3, line3);
 }
 
 void sensor_task(void *arg)

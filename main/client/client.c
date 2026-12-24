@@ -4,6 +4,10 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
+#include "ssd1306.h"
+
+extern ssd1306_t oled;
+
 static const char *TAG = "sensors client";
 
 void tcp_client_task(void *arg)
@@ -61,10 +65,14 @@ void mqtt_client_task(void *arg)
 {
     if (mqtt_app_start() != 0) {
         while (1) {
+            ssd1306_draw_line(&oled, 1, "MQTT start failed");
+
             ESP_LOGE(TAG, "Failed to start MQTT client");
             vTaskDelay(pdMS_TO_TICKS(5000));
         }
     }
+
+    ssd1306_draw_line(&oled, 1, "MQTT start success");
 
     while (1) {
         sensor_data_t sensor_data;
