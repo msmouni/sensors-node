@@ -14,6 +14,7 @@ static esp_i2c_t htu_i2c;
 
 static bmp280_t bmp;
 static esp_i2c_t bmp_i2c;
+static bool bmp_ready = false; // calibration read and sensor configured
 
 static sensor_data_t g_sensor_data;
 
@@ -62,7 +63,10 @@ static int sensor_bmp_init(i2c_master_bus_handle_t bus)
     bmp_i2c.osal.write_read = esp_i2c_write_read;
     bmp_i2c.osal.delay_ms = esp_i2c_delay_ms;
 
-    return bmp280_init(&bmp, &bmp_i2c.osal);
+    int ret = bmp280_init(&bmp, &bmp_i2c.osal);
+    bmp_ready = ret == 0;
+
+    return ret;
 }
 
 void sensors_init(i2c_master_bus_handle_t bus)
@@ -86,7 +90,20 @@ static void sensor_app_update(void)
     g_sensor_data.htu_temperature = htu21d_read_temperature_no_hold(&htu);
     g_sensor_data.htu_humidity = htu21d_read_humidity_no_hold(&htu);
 
-    bmp280_get_measurement(&bmp, &g_sensor_data.bmp_temperature, &g_sensor_data.bmp_pressure);
+    // Measurements are meaningless without the calibration data read at initialization
+    if (!bmp_ready)
+        bmp_ready = bmp280_init(&bmp, &bmp_i2c.osal) == 0;
+
+    // The driver also reports a pressure of 0 when it cannot be computed
+    g_sensor_data.bmp_is_valid = bmp_ready &&
+                                 bmp280_get_measurement(&bmp, &g_sensor_data.bmp_temperature,
+                                                        &g_sensor_data.bmp_pressure) == 0 &&
+                                 g_sensor_data.bmp_pressure > 0;
+
+    if (!g_sensor_data.htu_temperature.is_valid || !g_sensor_data.htu_humidity.is_valid)
+        ESP_LOGW(TAG, "Failed to read HTU21D sensor");
+    if (!g_sensor_data.bmp_is_valid)
+        ESP_LOGW(TAG, "Failed to read BMP280 sensor");
 
     sensors_data_set(&g_sensor_data);
 
@@ -117,6 +134,11 @@ static void sensor_app_update(void)
 
     snprintf(line3, sizeof(line3), "P:%.0fhPa T:%.1f", g_sensor_data.bmp_pressure,
              g_sensor_data.bmp_temperature);
+
+    if (!g_sensor_data.htu_temperature.is_valid || !g_sensor_data.htu_humidity.is_valid)
+        snprintf(line2, sizeof(line2), "HTU21D error");
+    if (!g_sensor_data.bmp_is_valid)
+        snprintf(line3, sizeof(line3), "BMP280 error");
 
     ssd1306_draw_line(&oled, 0, line0);
     ssd1306_draw_line(&oled, 2, line2);

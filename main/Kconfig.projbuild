@@ -7,10 +7,10 @@ config WIFI_PASSWORD
     string "WiFi Password"
 
 config WIFI_MAXIMUM_RETRY
-    int "Maximum retry"
+    int "Maximum fast retries"
     default 5
     help
-        Set the Maximum retry to avoid station reconnecting to the AP unlimited when the AP is really inexistent.
+        Number of immediate reconnection attempts. After that, startup continues without WiFi and the station retries every 5 seconds.
 
 config HOST_IP_ADDR
     string "Host IP4 addresse"

@@ -1,10 +1,15 @@
 #include "ssd1306.h"
 #include "fonts/5x8_vertikal_LSB_1.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #include <string.h>
 
 #define SSD1306_I2C_CMD 0x00
 #define SSD1306_I2C_DATA 0x40
+
+/* Lines are drawn from several tasks */
+static SemaphoreHandle_t draw_mutex;
 
 static esp_err_t ssd1306_write_byte(ssd1306_t *disp, uint8_t control, uint8_t value)
 {
@@ -25,6 +30,8 @@ static inline esp_err_t ssd1306_data(ssd1306_t *disp, uint8_t data)
 
 esp_err_t ssd1306_create(ssd1306_t *disp, i2c_master_bus_handle_t bus)
 {
+    draw_mutex = xSemaphoreCreateMutex();
+
     i2c_device_config_t cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = SSD1306_I2C_ADDR,
@@ -120,6 +127,8 @@ void ssd1306_draw_string(ssd1306_t *disp, uint8_t page, uint8_t col, const char 
 
 void ssd1306_draw_line(ssd1306_t *disp, uint8_t page, const char *str)
 {
+    xSemaphoreTake(draw_mutex, portMAX_DELAY);
+
     ssd1306_set_cursor(disp, page, 0);
 
     int len = strlen(str);
@@ -130,6 +139,8 @@ void ssd1306_draw_line(ssd1306_t *disp, uint8_t page, const char *str)
         else
             ssd1306_draw_char(disp, ' ');
     }
+
+    xSemaphoreGive(draw_mutex);
 }
 
 void ssd1306_clear_line(ssd1306_t *disp, uint8_t page)

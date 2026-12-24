@@ -63,24 +63,39 @@ void tcp_client_task(void *arg)
 
 void mqtt_client_task(void *arg)
 {
-    if (mqtt_app_start() != 0) {
-        while (1) {
-            ssd1306_draw_line(&oled, 1, "MQTT start failed");
+    while (mqtt_app_start() != 0) {
+        ssd1306_draw_line(&oled, 1, "MQTT start failed");
 
-            ESP_LOGE(TAG, "Failed to start MQTT client");
-            vTaskDelay(pdMS_TO_TICKS(5000));
-        }
+        ESP_LOGE(TAG, "Failed to start MQTT client");
+        vTaskDelay(pdMS_TO_TICKS(5000));
     }
 
-    ssd1306_draw_line(&oled, 1, "MQTT start success");
+    ssd1306_draw_line(&oled, 1, "MQTT connecting...");
+
+    bool was_connected = false;
+    bool published = false;
+    TickType_t last_publish = 0;
 
     while (1) {
-        sensor_data_t sensor_data;
-        sensors_data_get(&sensor_data);
+        bool connected = mqtt_is_connected();
 
-        mqtt_publish_sensor(sensor_data.htu_temperature.value, sensor_data.htu_humidity.value,
-                            sensor_data.bmp_temperature, sensor_data.bmp_pressure);
+        if (connected != was_connected) {
+            ssd1306_draw_line(&oled, 1, connected ? "MQTT connected" : "MQTT disconnected");
+            was_connected = connected;
+        }
 
-        vTaskDelay(pdMS_TO_TICKS(CONFIG_SENSOR_PUBLISH_PERIOD_MS));
+        /* A failed publish is retried on the next iteration, not after a whole period */
+        if (connected && (!published || xTaskGetTickCount() - last_publish >=
+                                            pdMS_TO_TICKS(CONFIG_SENSOR_PUBLISH_PERIOD_MS))) {
+            sensor_data_t sensor_data;
+            sensors_data_get(&sensor_data);
+
+            if (mqtt_publish_sensor(&sensor_data) >= 0) {
+                published = true;
+                last_publish = xTaskGetTickCount();
+            }
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }

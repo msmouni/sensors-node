@@ -1,6 +1,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -20,7 +21,14 @@ static EventGroupHandle_t s_wifi_event_group;
 
 static const char *TAG = "wifi station";
 
+/* Delay between connection attempts once the fast retries are used up */
+#define WIFI_RECONNECT_DELAY_US (5 * 1000 * 1000)
+
 static int s_retry_num = 0;
+
+static esp_timer_handle_t s_reconnect_timer;
+
+static void reconnect_timer_cb(void *arg) { esp_wifi_connect(); }
 
 static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_id,
                           void *event_data)
@@ -33,7 +41,11 @@ static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_
             s_retry_num++;
             ESP_LOGI(TAG, "retry to connect to the AP");
         } else {
+            /* Let the startup continue, and keep trying in the background */
             xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+
+            /* Fails harmlessly if the timer is already running */
+            esp_timer_start_once(s_reconnect_timer, WIFI_RECONNECT_DELAY_US);
         }
         ESP_LOGI(TAG, "connect to the AP fail");
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
@@ -47,6 +59,12 @@ static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_
 void wifi_init_sta(void)
 {
     s_wifi_event_group = xEventGroupCreate();
+
+    const esp_timer_create_args_t reconnect_timer_args = {
+        .callback = reconnect_timer_cb,
+        .name = "wifi_reconnect",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&reconnect_timer_args, &s_reconnect_timer));
 
     ESP_ERROR_CHECK(esp_netif_init());
 
@@ -95,7 +113,7 @@ void wifi_init_sta(void)
     if (bits & WIFI_CONNECTED_BIT) {
         ESP_LOGI(TAG, "connected to ap SSID:%s", CONFIG_WIFI_SSID);
     } else if (bits & WIFI_FAIL_BIT) {
-        ESP_LOGI(TAG, "Failed to connect to SSID:%s", CONFIG_WIFI_SSID);
+        ESP_LOGI(TAG, "Failed to connect to SSID:%s, retrying in background", CONFIG_WIFI_SSID);
     } else {
         ESP_LOGE(TAG, "UNEXPECTED EVENT");
     }

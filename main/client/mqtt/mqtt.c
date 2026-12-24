@@ -13,7 +13,7 @@ extern const uint8_t ca_cert_start[] asm("_binary_ca_crt_start");
 extern const uint8_t ca_cert_end[] asm("_binary_ca_crt_end");
 
 static esp_mqtt_client_handle_t client;
-static bool mqtt_connected = false;
+static volatile bool mqtt_connected = false;
 
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id,
                                void *event_data)
@@ -34,8 +34,8 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         ESP_LOGI(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event->msg_id);
         break;
     case MQTT_EVENT_ERROR:
+        /* A lost connection is also reported by MQTT_EVENT_DISCONNECTED */
         ESP_LOGE(TAG, "MQTT_EVENT_ERROR");
-        mqtt_connected = false;
 
         if (event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
             ESP_LOGE(TAG, "Last error code reported from esp-tls: 0x%x",
@@ -58,45 +58,62 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
     }
 }
 
+bool mqtt_is_connected(void) { return mqtt_connected; }
+
 int mqtt_app_start(void)
 {
+    char broker_uri[128];
+    snprintf(broker_uri, sizeof(broker_uri), "mqtts://%s:%d", CONFIG_HOST_IP_ADDR,
+             CONFIG_HOST_PORT);
+
     esp_mqtt_client_config_t cfg = {
-        .broker.address.uri = "mqtts://192.168.1.200:8883",
-        .broker.verification.certificate = (const char *)ca_cert_start,
+        .broker.address.uri = broker_uri,
     };
 
     ESP_LOGI(TAG, "[APP] Free memory: %" PRIu32 " bytes", esp_get_free_heap_size());
     client = esp_mqtt_client_init(&cfg);
+    if (client == NULL)
+        return -1;
 
     esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
 
-    esp_mqtt_client_start(client);
-
-    /* Wait for connection */
-    int retries = 20;
-    while (!mqtt_connected && retries-- > 0) {
-        vTaskDelay(pdMS_TO_TICKS(500));
-    }
-
-    if (!mqtt_connected) {
-        ESP_LOGW(TAG, "MQTT broker connection timeout");
+    /* The client connects, and reconnects, in the background */
+    if (esp_mqtt_client_start(client) != ESP_OK) {
+        esp_mqtt_client_destroy(client);
+        client = NULL;
         return -1;
     }
 
     return 0;
 }
 
-int mqtt_publish_sensor(float htu_t, float htu_h, float bmp_t, float bmp_p)
+int mqtt_publish_sensor(const sensor_data_t *data)
 {
     if (!mqtt_connected || client == NULL)
         return -1;
 
-    char payload[128];
+    /* Failed measurements are left out of the payload */
+    char payload[128] = "";
+    size_t len = 0;
 
-    snprintf(payload, sizeof(payload),
-             "{\"htu_temp\":%.2f,\"htu_hum\":%.2f,"
-             "\"bmp_temp\":%.2f,\"bmp_press\":%.2f}",
-             htu_t, htu_h, bmp_t, bmp_p);
+    if (data->htu_temperature.is_valid)
+        len += snprintf(payload + len, sizeof(payload) - len, ",\"htu_temp\":%.2f",
+                        data->htu_temperature.value);
+    if (data->htu_humidity.is_valid)
+        len += snprintf(payload + len, sizeof(payload) - len, ",\"htu_hum\":%.2f",
+                        data->htu_humidity.value);
+    if (data->bmp_is_valid)
+        len +=
+            snprintf(payload + len, sizeof(payload) - len, ",\"bmp_temp\":%.2f,\"bmp_press\":%.2f",
+                     data->bmp_temperature, data->bmp_pressure);
+
+    /* No valid measurement, or not enough room for the closing brace */
+    if (len == 0 || len + 1 >= sizeof(payload))
+        return -1;
+
+    payload[0] = '{'; /* replaces the first comma */
+    payload[len] = '}';
+    payload[len + 1] = '\0';
 
     /* (topic, payload, len, qos, retain) */
     int msg_id = esp_mqtt_client_publish(client, "sensors/room1", payload, 0, 1, 1);
