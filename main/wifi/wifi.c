@@ -10,6 +10,7 @@
 #include "nvs.h"
 #include "settings.h"
 #include "ssd1306.h"
+#include "web.h"
 #include <string.h>
 
 /* Delay between connection attempts once the fast retries are used up */
@@ -142,13 +143,14 @@ static void wifi_task(void *arg)
         if (connected) {
             last_connected = now;
             attempts = 0;
-            if (setup_open && !(requested && now < SETUP_REQUESTED_MS))
+            if (setup_open && !web_is_in_use() && !(requested && now < SETUP_REQUESTED_MS))
                 setup_set_open(false);
         } else {
             if (!setup_open && now - last_connected > SETUP_DELAY_MS)
                 setup_set_open(true);
 
-            if (configured && !connecting && now >= next_attempt) {
+            if (configured && !connecting && now >= next_attempt &&
+                !(setup_open && web_is_in_use())) {
                 connecting = true;
                 if (esp_wifi_connect() != ESP_OK)
                     connecting = false;

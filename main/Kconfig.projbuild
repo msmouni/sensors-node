@@ -1,5 +1,8 @@
 menu "Sensors App"
 
+comment "The WiFi, host, MQTT and publish options are defaults:"
+comment "the values saved from the settings page of the board replace them."
+
 config WIFI_SSID
     string "WiFi SSID"
 

@@ -11,6 +11,7 @@
 #include "osal_i2c.h"
 #include "sensors.h"
 #include "settings.h"
+#include "web.h"
 #include "wifi.h"
 #include <stdio.h>
 
@@ -39,6 +40,8 @@ void app_main(void)
     sensors_init(bus_handle);
 
     wifi_start();
+
+    web_start();
 
     xTaskCreate(sensor_task, "sensor_task", 4096, NULL, 5, NULL);
 

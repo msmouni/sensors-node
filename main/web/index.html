@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sensors node</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        font:
+          16px system-ui,
+          sans-serif;
+        max-width: 30rem;
+        margin: 0 auto;
+        padding: 1rem;
+      }
+      h1 {
+        font-size: 1.4rem;
+      }
+      fieldset {
+        border: 1px solid #8886;
+        border-radius: 8px;
+        margin: 0 0 1rem;
+        padding: 0.5rem 1rem 1rem;
+      }
+      legend {
+        font-weight: 600;
+        padding: 0 0.3rem;
+      }
+      label {
+        display: block;
+        margin-top: 0.7rem;
+      }
+      input:not([type="checkbox"]) {
+        box-sizing: border-box;
+        display: block;
+        width: 100%;
+        font: inherit;
+        padding: 0.4rem;
+        margin-top: 0.2rem;
+      }
+      small {
+        opacity: 0.75;
+      }
+      button {
+        font: inherit;
+        padding: 0.6rem 1.2rem;
+      }
+      #status {
+        margin: 0 0 1rem;
+        line-height: 1.6;
+        white-space: pre-line;
+      }
+      #message {
+        margin-top: 1rem;
+        font-weight: 600;
+        min-height: 1.5em;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="name">Sensors node</h1>
+    <p id="status">Loading...</p>
+    <form id="form">
+      <fieldset>
+        <legend>WiFi</legend>
+        <label
+          >Network <input name="wifi_ssid" required maxlength="32"
+        /></label>
+        <label
+          >Password
+          <input
+            name="wifi_password"
+            type="password"
+            maxlength="64"
+            autocomplete="off"
+        /></label>
+        <label
+          ><input id="open" type="checkbox" /> Network without password</label
+        >
+      </fieldset>
+      <fieldset>
+        <legend>MQTT broker</legend>
+        <label
+          >Address
+          <input
+            name="mqtt_host"
+            required
+            maxlength="63"
+            pattern="[A-Za-z0-9._\-]+"
+            placeholder="192.168.1.46"
+        /></label>
+        <label
+          >Port
+          <input name="mqtt_port" type="number" required min="1" max="65535"
+        /></label>
+        <label
+          >User
+          <input
+            name="mqtt_user"
+            maxlength="32"
+            autocomplete="off"
+            placeholder="Empty: no login"
+        /></label>
+        <label
+          >Password
+          <input
+            name="mqtt_password"
+            type="password"
+            maxlength="64"
+            autocomplete="off"
+        /></label>
+        <label>Topic <input name="mqtt_topic" required maxlength="64" /></label>
+        <label
+          >Publish every (seconds)
+          <input
+            name="publish_period_s"
+            type="number"
+            required
+            min="5"
+            max="86400"
+        /></label>
+        <small>Keep it below the timeout_s of this sensor in hub.toml.</small>
+      </fieldset>
+      <fieldset>
+        <legend>This page</legend>
+        <label
+          >New password
+          <input
+            name="admin_password"
+            type="password"
+            minlength="8"
+            maxlength="63"
+            autocomplete="new-password"
+            placeholder="Unchanged"
+        /></label>
+        <small>Also used by the setup network. The user is admin.</small>
+      </fieldset>
+      <button id="save">Save and restart</button>
+      <p id="message" role="status"></p>
+    </form>
+    <script>
+      const form = document.getElementById("form");
+      const field = form.elements;
+      const open = document.getElementById("open");
+      const message = document.getElementById("message");
+      const save = document.getElementById("save");
+
+      async function get(path) {
+        const response = await fetch(path);
+        if (!response.ok) throw new Error(response.statusText);
+        return response.json();
+      }
+
+      async function loadStatus() {
+        const status = await get("/api/status");
+        document.title = status.name;
+        document.getElementById("name").textContent = status.name;
+        document.getElementById("status").textContent = [
+          status.wifi_connected
+            ? `WiFi: connected, ${status.ip}, ${status.rssi} dBm`
+            : "WiFi: not connected",
+          `MQTT: ${status.mqtt_connected ? "connected" : "not connected"}`,
+          `Version ${status.version}, running for ${status.uptime_s} s`,
+        ].join("\n");
+      }
+
+      async function loadSettings() {
+        const settings = await get("/api/settings");
+        for (const [name, value] of Object.entries(settings)) {
+          if (field[name]) field[name].value = value;
+        }
+        field.wifi_password.placeholder = settings.wifi_password_set
+          ? "Unchanged"
+          : "None";
+        field.mqtt_password.placeholder = settings.mqtt_password_set
+          ? "Unchanged"
+          : "None";
+        open.checked = settings.wifi_ssid !== "" && !settings.wifi_password_set;
+        open.onchange();
+      }
+
+      open.onchange = () => {
+        field.wifi_password.disabled = open.checked;
+      };
+
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const settings = {};
+        for (const input of form.querySelectorAll("input[name]")) {
+          // Passwords left empty are not changed
+          if (input.type === "password" && input.value === "") continue;
+          settings[input.name] =
+            input.type === "number" ? input.valueAsNumber : input.value;
+        }
+        if (open.checked) settings.wifi_password = "";
+
+        save.disabled = true;
+        message.textContent = "Saving...";
+        try {
+          const response = await fetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(settings),
+          });
+          message.textContent = await response.text();
+          if (response.ok) {
+            message.textContent += ". Its new address is shown on its display.";
+            return;
+          }
+        } catch (error) {
+          message.textContent = "No answer from the board";
+        }
+        save.disabled = false;
+      };
+
+      Promise.all([loadStatus(), loadSettings()]).catch((error) => {
+        message.textContent = `Failed to load: ${error.message}`;
+      });
+    </script>
+  </body>
+</html>

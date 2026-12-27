@@ -9,6 +9,7 @@ idf_component_register(
         "client/client.c"
         "wifi/wifi.c"
         "settings/settings.c"
+        "web/web.c"
         "sensors/data.c"
         "client/mqtt/mqtt.c"
         "oled/ssd1306.c"
@@ -21,7 +22,10 @@ idf_component_register(
         "client"
         "wifi"
         "settings"
+        "web"
         "client/mqtt"
         "oled"
     EMBED_TXTFILES "ca.crt"
+    EMBED_FILES
+        "web/index.html"
 )
