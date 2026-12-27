@@ -6,6 +6,7 @@
 #include "freertos/task.h"
 #include "htu21d.h"
 #include "osal/i2c.h"
+#include "wifi.h"
 
 static const char *TAG = "sensor_app";
 
@@ -114,6 +115,9 @@ static void sensor_app_update(void)
              g_sensor_data.bmp_pressure);
 
     /////////////////////// TODO: Move
+    if (wifi_is_setup_open())
+        return;
+
     char line0[22];
     char line2[22];
     char line3[22];

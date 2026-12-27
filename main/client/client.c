@@ -2,6 +2,7 @@
 #include "esp_log.h"
 #include "mqtt.h"
 #include "settings.h"
+#include "wifi.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
@@ -65,15 +66,15 @@ void tcp_client_task(void *arg)
 void mqtt_client_task(void *arg)
 {
     while (mqtt_app_start() != 0) {
-        ssd1306_draw_line(&oled, 1, "MQTT start failed");
+        if (!wifi_is_setup_open())
+            ssd1306_draw_line(&oled, 1, "MQTT start failed");
 
         ESP_LOGE(TAG, "Failed to start MQTT client");
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 
-    ssd1306_draw_line(&oled, 1, "MQTT connecting...");
-
     const TickType_t period = pdMS_TO_TICKS(1000) * settings_get()->publish_period_s;
+    const char *shown = NULL;
     bool was_connected = false;
     bool published = false;
     TickType_t last_publish = 0;
@@ -81,9 +82,17 @@ void mqtt_client_task(void *arg)
     while (1) {
         bool connected = mqtt_is_connected();
 
-        if (connected != was_connected) {
-            ssd1306_draw_line(&oled, 1, connected ? "MQTT connected" : "MQTT disconnected");
-            was_connected = connected;
+        was_connected |= connected;
+        const char *status = connected       ? "MQTT connected"
+                             : was_connected ? "MQTT disconnected"
+                                             : "MQTT connecting...";
+
+        /* Drawn again after the setup network is closed */
+        if (wifi_is_setup_open()) {
+            shown = NULL;
+        } else if (status != shown) {
+            ssd1306_draw_line(&oled, 1, status);
+            shown = status;
         }
 
         /* A failed publish is retried on the next iteration, not after a whole period */

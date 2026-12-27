@@ -38,7 +38,7 @@ void app_main(void)
 
     sensors_init(bus_handle);
 
-    wifi_init_sta();
+    wifi_start();
 
     xTaskCreate(sensor_task, "sensor_task", 4096, NULL, 5, NULL);
 
