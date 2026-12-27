@@ -5,7 +5,7 @@
 #include "esp_netif.h"
 #include "esp_system.h"
 #include "mqtt_client.h"
-#include "sdkconfig.h"
+#include "settings.h"
 
 static const char *TAG = "mqtt";
 
@@ -62,13 +62,20 @@ bool mqtt_is_connected(void) { return mqtt_connected; }
 
 int mqtt_app_start(void)
 {
-    char broker_uri[128];
-    snprintf(broker_uri, sizeof(broker_uri), "mqtts://%s:%d", CONFIG_HOST_IP_ADDR,
-             CONFIG_HOST_PORT);
+    const settings_t *settings = settings_get();
 
     esp_mqtt_client_config_t cfg = {
-        .broker.address.uri = broker_uri,
+        .broker.address.hostname = settings->mqtt_host,
+        .broker.address.port = settings->mqtt_port,
+        .broker.address.transport = MQTT_TRANSPORT_OVER_TCP,
     };
+
+    if (settings->mqtt_user[0]) {
+        cfg.credentials.username = settings->mqtt_user;
+        cfg.credentials.authentication.password = settings->mqtt_password;
+    }
+
+    ESP_LOGI(TAG, "Broker: %s:%u", settings->mqtt_host, settings->mqtt_port);
 
     ESP_LOGI(TAG, "[APP] Free memory: %" PRIu32 " bytes", esp_get_free_heap_size());
     client = esp_mqtt_client_init(&cfg);
@@ -116,7 +123,7 @@ int mqtt_publish_sensor(const sensor_data_t *data)
     payload[len + 1] = '\0';
 
     /* (topic, payload, len, qos, retain) */
-    int msg_id = esp_mqtt_client_publish(client, "sensors/room1", payload, 0, 1, 1);
+    int msg_id = esp_mqtt_client_publish(client, settings_get()->mqtt_topic, payload, 0, 1, 1);
 
     if (msg_id < 0) {
         ESP_LOGW(TAG, "Publish failed");

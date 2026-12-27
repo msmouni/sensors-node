@@ -1,6 +1,7 @@
 #include "data.h"
 #include "esp_log.h"
 #include "mqtt.h"
+#include "settings.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
@@ -72,6 +73,7 @@ void mqtt_client_task(void *arg)
 
     ssd1306_draw_line(&oled, 1, "MQTT connecting...");
 
+    const TickType_t period = pdMS_TO_TICKS(1000) * settings_get()->publish_period_s;
     bool was_connected = false;
     bool published = false;
     TickType_t last_publish = 0;
@@ -85,8 +87,7 @@ void mqtt_client_task(void *arg)
         }
 
         /* A failed publish is retried on the next iteration, not after a whole period */
-        if (connected && (!published || xTaskGetTickCount() - last_publish >=
-                                            pdMS_TO_TICKS(CONFIG_SENSOR_PUBLISH_PERIOD_MS))) {
+        if (connected && (!published || xTaskGetTickCount() - last_publish >= period)) {
             sensor_data_t sensor_data;
             sensors_data_get(&sensor_data);
 
