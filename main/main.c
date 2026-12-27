@@ -10,6 +10,7 @@
 #include "nvs_flash.h"
 #include "osal_i2c.h"
 #include "sensors.h"
+#include "settings.h"
 #include "wifi.h"
 #include <stdio.h>
 
@@ -26,6 +27,8 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    settings_init();
 
     i2c_master_bus_handle_t bus_handle;
     i2c_master_init(&bus_handle);

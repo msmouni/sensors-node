@@ -13,10 +13,23 @@ config WIFI_MAXIMUM_RETRY
         Number of immediate reconnection attempts. After that, startup continues without WiFi and the station retries every 5 seconds.
 
 config HOST_IP_ADDR
-    string "Host IP4 addresse"
+    string "MQTT broker address"
 
 config HOST_PORT
-    int "Host port"
+    int "MQTT broker port"
+    default 1883
+
+config MQTT_USER
+    string "MQTT user"
+    help
+        Empty to connect without login.
+
+config MQTT_PASSWORD
+    string "MQTT password"
+
+config MQTT_TOPIC
+    string "MQTT topic of the measurements"
+    default "sensors/room1"
 
 config SENSOR_READ_PERIOD_MS
     int "Sensors read periodicity in ms"
