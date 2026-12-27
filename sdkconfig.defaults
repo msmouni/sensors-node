@@ -1,0 +1,7 @@
+# Used to generate sdkconfig when it doesn't exist. No password here: this file is in git.
+CONFIG_IDF_TARGET="esp32c3"
+
+# Room for two copies of the firmware, to update it over WiFi later
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_TWO_OTA_LARGE=y
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
