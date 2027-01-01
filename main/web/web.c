@@ -5,6 +5,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -17,6 +18,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 
 #define USER "admin"
 #define MAX_BODY_SIZE 1024
@@ -24,6 +26,9 @@
 #define MAX_PERIOD_S 86400
 /* The page is in use if it was requested more recently than this */
 #define IDLE_MS (2 * 60 * 1000)
+#define OTA_BUFFER_SIZE 4096
+/* A new firmware is confirmed once the web server has run this long */
+#define CONFIRM_DELAY_US (60 * 1000 * 1000)
 
 static const char *TAG = "web";
 
@@ -232,12 +237,26 @@ static const char *update_settings(settings_t *s, const cJSON *json)
     return NULL;
 }
 
-static esp_err_t post_settings(httpd_req_t *req)
+/* To check in all POST handlers, with a type that browsers don't let other sites send, even though
+ * they would add the login */
+static bool has_content_type(httpd_req_t *req, const char *expected)
 {
-    /* Browsers don't let other sites send this type, even though they would add the login */
     char type[32] = "";
     httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type));
-    if (strcmp(type, "application/json") != 0)
+    return strcmp(type, expected) == 0;
+}
+
+static esp_err_t send_and_restart(httpd_req_t *req, const char *message)
+{
+    ESP_LOGI(TAG, "%s", message);
+    httpd_resp_sendstr(req, message);
+    vTaskDelay(pdMS_TO_TICKS(1000)); /* leaves time to send the response */
+    esp_restart();
+}
+
+static esp_err_t post_settings(httpd_req_t *req)
+{
+    if (!has_content_type(req, "application/json"))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "The content type must be application/json");
 
@@ -272,10 +291,120 @@ static esp_err_t post_settings(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
 
-    ESP_LOGI(TAG, "Settings saved, restarting");
-    httpd_resp_sendstr(req, "Settings saved, restarting");
-    vTaskDelay(pdMS_TO_TICKS(1000)); /* leaves time to send the response */
-    esp_restart();
+    return send_and_restart(req, "Settings saved, restarting");
+}
+
+/* ================= FIRMWARE UPDATE ================= */
+
+/* Writes the firmware of the request to the partition. Returns ESP_ERR_TIMEOUT if it was not fully
+ * received. */
+static esp_err_t receive_firmware(httpd_req_t *req, const esp_partition_t *partition)
+{
+    char *buffer = malloc(OTA_BUFFER_SIZE);
+    if (!buffer)
+        return ESP_ERR_NO_MEM;
+
+    esp_ota_handle_t ota;
+    esp_err_t err = esp_ota_begin(partition, OTA_WITH_SEQUENTIAL_WRITES, &ota);
+    if (err != ESP_OK) {
+        free(buffer);
+        return err;
+    }
+
+    size_t remaining = req->content_len;
+    while (remaining > 0 && err == ESP_OK) {
+        int received = httpd_req_recv(req, buffer, MIN(remaining, OTA_BUFFER_SIZE));
+        if (received > 0) {
+            err = esp_ota_write(ota, buffer, received);
+            remaining -= received;
+        } else {
+            err = ESP_ERR_TIMEOUT;
+        }
+    }
+    free(buffer);
+
+    if (err != ESP_OK) {
+        esp_ota_abort(ota);
+        return err;
+    }
+
+    return esp_ota_end(ota); /* checks the image */
+}
+
+static esp_err_t post_firmware(httpd_req_t *req)
+{
+    if (!has_content_type(req, "application/octet-stream"))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "The content type must be application/octet-stream");
+
+    const esp_partition_t *partition = esp_ota_get_next_update_partition(NULL);
+    if (!partition) {
+        ESP_LOGE(TAG, "No partition for the update");
+        return httpd_resp_send_500(req);
+    }
+    if (req->content_len == 0 || req->content_len > partition->size)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid firmware size");
+
+    ESP_LOGI(TAG, "Receiving a firmware of %u bytes", (unsigned)req->content_len);
+    esp_err_t err = receive_firmware(req, partition);
+
+    esp_app_desc_t app;
+    if (err == ESP_OK)
+        err = esp_ota_get_partition_description(partition, &app);
+
+    if (err != ESP_OK)
+        ESP_LOGE(TAG, "Update failed: %s", esp_err_to_name(err));
+    switch (err) {
+    case ESP_OK:
+        break;
+    case ESP_ERR_TIMEOUT:
+        return ESP_FAIL; /* closes the connection */
+    case ESP_ERR_OTA_ROLLBACK_INVALID_STATE:
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "The last update is not confirmed yet, try again in a minute");
+    case ESP_ERR_OTA_VALIDATE_FAILED:
+    case ESP_ERR_NOT_FOUND: /* no description */
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "This is not a valid firmware");
+    default:
+        return httpd_resp_send_500(req);
+    }
+
+    if (strncmp(app.project_name, esp_app_get_description()->project_name,
+                sizeof(app.project_name)) != 0)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "This is the firmware of another project");
+
+    err = esp_ota_set_boot_partition(partition);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to select the new firmware: %s", esp_err_to_name(err));
+        return httpd_resp_send_500(req);
+    }
+
+    return send_and_restart(req, "Firmware installed, restarting");
+}
+
+static void confirm_firmware(void *arg)
+{
+    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err == ESP_OK)
+        ESP_LOGI(TAG, "New firmware confirmed");
+    else
+        ESP_LOGE(TAG, "Failed to confirm the new firmware: %s", esp_err_to_name(err));
+}
+
+/* After an update, the bootloader goes back to the previous firmware at the next reset, unless the
+ * new one is confirmed: done if it still runs after a while, as it can then be updated again. */
+static void confirm_firmware_later(void)
+{
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_PENDING_VERIFY)
+        return;
+
+    const esp_timer_create_args_t args = {.callback = confirm_firmware, .name = "confirm"};
+    esp_timer_handle_t timer;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_once(timer, CONFIRM_DELAY_US));
 }
 
 /* Handles all the requests: the function for this one is in user_ctx */
@@ -296,6 +425,7 @@ void web_start(void)
         HANDLER("/api/status", HTTP_GET, get_status),
         HANDLER("/api/settings", HTTP_GET, get_settings),
         HANDLER("/api/settings", HTTP_POST, post_settings),
+        HANDLER("/api/firmware", HTTP_POST, post_firmware),
     };
 
     init_authorization();
@@ -314,4 +444,6 @@ void web_start(void)
 
     for (size_t i = 0; i < sizeof(HANDLERS) / sizeof(HANDLERS[0]); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &HANDLERS[i]));
+
+    confirm_firmware_later();
 }

@@ -54,7 +54,12 @@
         line-height: 1.6;
         white-space: pre-line;
       }
-      #message {
+      progress {
+        width: 100%;
+        margin-top: 1rem;
+      }
+      #message,
+      #update_message {
         margin-top: 1rem;
         font-weight: 600;
         min-height: 1.5em;
@@ -142,6 +147,24 @@
       <button id="save">Save and restart</button>
       <p id="message" role="status"></p>
     </form>
+    <form id="update_form">
+      <fieldset>
+        <legend>Firmware</legend>
+        <label
+          >File (build/sensors-node.bin)
+          <input id="firmware" type="file" accept=".bin" required
+        /></label>
+        <p>
+          <small
+            >Keep the board powered during the update, and for 1 minute after
+            its restart: otherwise it goes back to the previous version.</small
+          >
+        </p>
+        <button id="update">Update and restart</button>
+        <progress id="progress" max="100" value="0" hidden></progress>
+        <p id="update_message" role="status"></p>
+      </fieldset>
+    </form>
     <script>
       const form = document.getElementById("form");
       const field = form.elements;
@@ -215,6 +238,55 @@
           message.textContent = "No answer from the board";
         }
         save.disabled = false;
+      };
+
+      // Not fetch(), which doesn't give the progress of an upload
+      function sendFirmware(file, onProgress) {
+        return new Promise((resolve, reject) => {
+          const request = new XMLHttpRequest();
+          request.upload.onprogress = (event) =>
+            onProgress(Math.floor((100 * event.loaded) / event.total));
+          request.onload = () =>
+            resolve({ ok: request.status === 200, text: request.responseText });
+          request.onerror = reject;
+          request.open("POST", "/api/firmware");
+          request.setRequestHeader("Content-Type", "application/octet-stream");
+          request.send(file);
+        });
+      }
+
+      document.getElementById("update_form").onsubmit = async (event) => {
+        event.preventDefault();
+        const updateMessage = document.getElementById("update_message");
+        const update = document.getElementById("update");
+        const progress = document.getElementById("progress");
+
+        const showProgress = (percent) => {
+          progress.value = percent;
+          updateMessage.textContent =
+            percent < 100
+              ? `Sending the firmware: ${percent}%`
+              : "Firmware sent, waiting for the board to check it...";
+        };
+
+        update.disabled = save.disabled = true;
+        progress.hidden = false;
+        showProgress(0);
+        try {
+          const response = await sendFirmware(
+            document.getElementById("firmware").files[0],
+            showProgress,
+          );
+          if (response.ok) {
+            updateMessage.textContent = `✓ ${response.text}. Reload this page in a few seconds to check the version.`;
+            return;
+          }
+          updateMessage.textContent = `Update failed: ${response.text}`;
+        } catch (error) {
+          updateMessage.textContent = "The update was interrupted";
+        }
+        progress.hidden = true;
+        update.disabled = save.disabled = false;
       };
 
       Promise.all([loadStatus(), loadSettings()]).catch((error) => {
